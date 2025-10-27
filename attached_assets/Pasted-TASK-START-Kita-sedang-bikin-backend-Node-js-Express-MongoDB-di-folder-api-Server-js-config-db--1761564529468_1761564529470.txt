@@ -1,0 +1,319 @@
+TASK START
+
+Kita sedang bikin backend Node.js+Express+MongoDB di folder "api". Server.js, config/db.js, dan routes/health.js sudah ada dan sudah jalan di port 3000 serta konek MongoDB. Sekarang tolong lanjutkan build fitur auth dan player management.
+
+Lakukan hal-hal berikut di workspace Replit saya:
+
+1. Pastikan folder berikut ada (kalau belum ada, buat):
+   - api/utils
+   - api/middleware
+   - api/models
+   - api/routes
+
+2. Buat file baru "api/models/User.js" dengan isi persis berikut:
+
+   const mongoose = require('mongoose');
+
+   const UserSchema = new mongoose.Schema({
+     name: { type: String, required: true },
+
+     email: { type: String, required: true, unique: true },
+     passwordHash: { type: String, required: true },
+
+     role: {
+       type: String,
+       enum: ['coach', 'parent', 'athlete', 'admin'],
+       required: true
+     },
+
+     athleteId: { type: mongoose.Schema.Types.ObjectId, ref: 'Player', default: null },
+
+     createdAt: { type: Date, default: Date.now }
+   });
+
+   module.exports = mongoose.model('User', UserSchema);
+
+3. Buat file baru "api/models/Player.js" dengan isi persis berikut:
+
+   const mongoose = require('mongoose');
+
+   const PlayerSchema = new mongoose.Schema({
+     name: { type: String, required: true },
+
+     sport: { type: String, enum: ['football', 'wushu', 'other'], required: true },
+
+     birthdate: { type: Date, required: true },
+
+     positionOrStyle: { type: String, default: "" },
+     // example: "Striker", "Center Back", "Chang Quan", "Taolu"
+
+     notes: { type: String, default: "" },
+
+     createdAt: { type: Date, default: Date.now }
+   });
+
+   module.exports = mongoose.model('Player', PlayerSchema);
+
+4. Buat file baru "api/utils/hash.js" dengan isi persis berikut:
+
+   const bcrypt = require('bcryptjs');
+
+   async function hashPassword(plain) {
+     const salt = await bcrypt.genSalt(10);
+     return bcrypt.hash(plain, salt);
+   }
+
+   async function comparePassword(plain, hashed) {
+     return bcrypt.compare(plain, hashed);
+   }
+
+   module.exports = { hashPassword, comparePassword };
+
+5. Buat file baru "api/utils/jwt.js" dengan isi persis berikut:
+
+   const jwt = require('jsonwebtoken');
+
+   function signToken(user) {
+     return jwt.sign(
+       {
+         id: user._id,
+         role: user.role,
+         name: user.name
+       },
+       process.env.JWT_SECRET,
+       { expiresIn: '7d' }
+     );
+   }
+
+   function verifyToken(token) {
+     return jwt.verify(token, process.env.JWT_SECRET);
+   }
+
+   module.exports = { signToken, verifyToken };
+
+6. Buat file baru "api/middleware/authMiddleware.js" dengan isi persis berikut:
+
+   const { verifyToken } = require('../utils/jwt');
+
+   function authRequired(rolesAllowed = []) {
+     return (req, res, next) => {
+       const authHeader = req.headers.authorization || '';
+       const parts = authHeader.split(' ');
+
+       if (parts.length !== 2 || parts[0] !== 'Bearer') {
+         return res.status(401).json({ error: 'No token' });
+       }
+
+       const token = parts[1];
+
+       try {
+         const decoded = verifyToken(token);
+
+         if (rolesAllowed.length > 0 && !rolesAllowed.includes(decoded.role)) {
+           return res.status(403).json({ error: 'Forbidden' });
+         }
+
+         req.user = decoded; // { id, role, name }
+         next();
+       } catch (err) {
+         return res.status(401).json({ error: 'Invalid token' });
+       }
+     };
+   }
+
+   module.exports = { authRequired };
+
+7. Buat file baru "api/routes/auth.js" dengan isi persis berikut:
+
+   const express = require('express');
+   const router = express.Router();
+
+   const User = require('../models/User');
+   const { hashPassword, comparePassword } = require('../utils/hash');
+   const { signToken } = require('../utils/jwt');
+
+   // REGISTER COACH / ADMIN
+   // body:
+   // {
+   //   "name": "Coach Yuyun",
+   //   "email": "coach@example.com",
+   //   "password": "rahasia123",
+   //   "role": "coach"
+   // }
+   router.post('/auth/register', async (req, res) => {
+     try {
+       const { name, email, password, role } = req.body;
+
+       if (!name || !email || !password || !role) {
+         return res.status(400).json({ error: 'Missing fields' });
+       }
+
+       const exists = await User.findOne({ email });
+       if (exists) {
+         return res.status(400).json({ error: 'Email already used' });
+       }
+
+       const passwordHash = await hashPassword(password);
+
+       const user = await User.create({
+         name,
+         email,
+         passwordHash,
+         role,
+         athleteId: null
+       });
+
+       res.json({
+         _id: user._id,
+         name: user.name,
+         email: user.email,
+         role: user.role
+       });
+     } catch (err) {
+       console.error('register error', err);
+       res.status(500).json({ error: 'Server error' });
+     }
+   });
+
+   // LOGIN
+   // body:
+   // {
+   //   "email": "coach@example.com",
+   //   "password": "rahasia123"
+   // }
+   router.post('/auth/login', async (req, res) => {
+     try {
+       const { email, password } = req.body;
+
+       const user = await User.findOne({ email });
+       if (!user) {
+         return res.status(401).json({ error: 'Invalid login' });
+       }
+
+       const ok = await comparePassword(password, user.passwordHash);
+       if (!ok) {
+         return res.status(401).json({ error: 'Invalid login' });
+       }
+
+       const token = signToken(user);
+
+       res.json({
+         token,
+         user: {
+           _id: user._id,
+           name: user.name,
+           role: user.role,
+           email: user.email
+         }
+       });
+     } catch (err) {
+       console.error('login error', err);
+       res.status(500).json({ error: 'Server error' });
+     }
+   });
+
+   module.exports = router;
+
+8. Buat file baru "api/routes/players.js" dengan isi persis berikut:
+
+   const express = require('express');
+   const router = express.Router();
+
+   const Player = require('../models/Player');
+   const { authRequired } = require('../middleware/authMiddleware');
+
+   // CREATE PLAYER
+   // body:
+   // {
+   //   "name": "Kamajaya Vishnu",
+   //   "sport": "football",
+   //   "birthdate": "2012-04-19",
+   //   "positionOrStyle": "Striker",
+   //   "notes": "Left foot dominant, strong acceleration"
+   // }
+   router.post('/players', authRequired(['coach', 'admin']), async (req, res) => {
+     try {
+       const { name, sport, birthdate, positionOrStyle, notes } = req.body;
+
+       if (!name || !sport || !birthdate) {
+         return res.status(400).json({ error: 'Missing fields' });
+       }
+
+       const player = await Player.create({
+         name,
+         sport,
+         birthdate,
+         positionOrStyle: positionOrStyle || "",
+         notes: notes || ""
+       });
+
+       res.json(player);
+     } catch (err) {
+       console.error('create player error', err);
+       res.status(500).json({ error: 'Server error' });
+     }
+   });
+
+   // LIST ALL PLAYERS
+   router.get('/players', authRequired(['coach', 'admin']), async (req, res) => {
+     try {
+       const players = await Player.find().sort({ createdAt: -1 });
+       res.json(players);
+     } catch (err) {
+       console.error('list players error', err);
+       res.status(500).json({ error: 'Server error' });
+     }
+   });
+
+   // GET ONE PLAYER
+   router.get('/players/:id', authRequired(['coach', 'admin']), async (req, res) => {
+     try {
+       const player = await Player.findById(req.params.id);
+       if (!player) return res.status(404).json({ error: 'Not found' });
+       res.json(player);
+     } catch (err) {
+       console.error('get player error', err);
+       res.status(500).json({ error: 'Server error' });
+     }
+   });
+
+   module.exports = router;
+
+9. Terakhir, EDIT file "api/server.js".
+   Pastikan isi akhirnya seperti ini (jangan hapus bagian connectDB, cors, dll). Ganti seluruh isi server.js dengan yang di bawah:
+
+   require('dotenv').config();
+   const express = require('express');
+   const cors = require('cors');
+   const connectDB = require('./config/db');
+
+   const healthRoute = require('./routes/health');
+   const authRoute = require('./routes/auth');
+   const playersRoute = require('./routes/players');
+
+   const app = express();
+
+   app.use(cors());
+   app.use(express.json());
+
+   connectDB();
+
+   app.use('/', healthRoute);
+   app.use('/', authRoute);
+   app.use('/', playersRoute);
+
+   app.use((req, res) => {
+     res.status(404).json({ error: 'Not found' });
+   });
+
+   const PORT = process.env.PORT || 3000;
+   app.listen(PORT, () => {
+     console.log(`🎉 Player360 API running on port ${PORT}`);
+   });
+
+Setelah selesai semua langkah di atas, JANGAN ubah environment variables yang sudah ada (MONGODB_URI, JWT_SECRET, PORT). Jalankan ulang server dengan:
+cd api && npm run dev
+
+Itu saja.
+
+TASK END
