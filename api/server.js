@@ -6,6 +6,9 @@ const connectDB = require('./config/db');
 const healthRoute = require('./routes/health');
 const authRoute = require('./routes/auth');
 const playersRoute = require('./routes/players');
+const sessionsRoute = require('./routes/sessions');
+const reviewsRoute = require('./routes/reviews');
+const wellnessRoute = require('./routes/wellness');
 
 const app = express();
 
@@ -17,6 +20,9 @@ connectDB();
 app.use('/', healthRoute);
 app.use('/', authRoute);
 app.use('/', playersRoute);
+app.use('/', sessionsRoute);
+app.use('/', reviewsRoute);
+app.use('/', wellnessRoute);
 
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });
